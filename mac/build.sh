@@ -21,7 +21,7 @@ cp ../assets/*.png ../assets/*.wav "$contents/Resources/assets/"
 cp resources/* manual/使用手册.html ../licenses/tween.js-LICENSE.txt "$contents/Resources/"
 /usr/bin/codesign --force --sign - --timestamp=none "$app"
 /usr/bin/codesign --verify --all-architectures --strict --verbose=2 "$app"
-/usr/bin/lipo -verify_arch arm64 x86_64 "$contents/MacOS/Mistpaw"
+/usr/bin/lipo "$contents/MacOS/Mistpaw" -verify_arch arm64 x86_64
 if [[ -e "$out/盖.app" ]]; then
     echo "目标中已有盖.app，请指定新的输出目录。" >&2
     exit 1
