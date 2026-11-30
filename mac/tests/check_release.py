@@ -105,7 +105,7 @@ def verify(path):
         info = bundle.read(contents + "Info.plist")
         meta = plistlib.loads(info)
         check(meta["CFBundleName"] == meta["CFBundleDisplayName"] == "盖" and
-              meta["CFBundleShortVersionString"] == "1.0.1" and meta["CFBundleIdentifier"] == "studio.mistpaw.desktop"
+              meta["CFBundleShortVersionString"] == "1.1.0" and meta["CFBundleIdentifier"] == "studio.mistpaw.desktop"
               and meta["CFBundleExecutable"] == "Mistpaw" and meta["LSUIElement"]
               and meta["LSMinimumSystemVersion"] == "11.0", "Incorrect Finder bundle metadata")
         seal = bundle.read(contents + "_CodeSignature/CodeResources")
@@ -113,6 +113,7 @@ def verify(path):
         resource_names = [n for n in names if n.startswith(contents+"Resources/") and not n.endswith("/")]
         check({key for key in digests if key.startswith("Resources/")} == {n[len(contents):] for n in resource_names},
               "ZIP resources differ from the signature manifest")
+        check(contents + "Resources/assets/drive.png" in resource_names, "Missing driving sprite")
         for name in resource_names:
             relative = name[len(contents):]
             verify_resource(bundle.read(name), digests[relative], relative)

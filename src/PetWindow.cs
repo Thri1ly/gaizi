@@ -11,7 +11,7 @@ using PxRect = System.Drawing.Rectangle;
 
 namespace Mistpaw
 {
-    internal enum MotionState { Sit, Walk, Groom, Doze, Sleep, Pet, Eat, Yarn, Chase, Carry, Focus, Boxes }
+    internal enum MotionState { Sit, Walk, Groom, Doze, Sleep, Pet, Eat, Yarn, Chase, Carry, Focus, Boxes, DriveIdle, Cruise, Reverse }
 
     internal sealed class PetWindow : Window
     {
@@ -26,6 +26,10 @@ namespace Mistpaw
         private readonly DispatcherTimer frames = new DispatcherTimer(DispatcherPriority.Render);
         private readonly DispatcherTimer singleClick = new DispatcherTimer(DispatcherPriority.Input);
         private ToyWindow toy;
+        private ParkingBay bay;
+        private DriveRoute road;
+        private double roadTime, wheelAngle, flashAt = double.NegativeInfinity;
+        private bool reversing;
         private IntPtr handle;
         private double x, y, dpi = 1, elapsed, lastTick, duration, nextIdle;
         private double targetX, targetY, ballOriginX, ballGroundY, ballX, ballY, catchTime, pounceTime;
@@ -41,7 +45,6 @@ namespace Mistpaw
 
         public PetWindow(PetOptions options)
         {
-            this.options = options;
             Title = "盖 · 桌宠";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -90,6 +93,7 @@ namespace Mistpaw
                     pendingClick = false;
                     singleClick.Stop();
                     if (toy != null) toy.Hide();
+                    if (options.Driving) ParkDriving();
                     if (state == MotionState.Yarn || state == MotionState.Chase || state == MotionState.Boxes) Idle();
                 }
             };
@@ -98,17 +102,35 @@ namespace Mistpaw
                 frames.Stop();
                 singleClick.Stop();
                 if (toy != null) toy.Close();
+                if (bay != null) bay.Close();
             };
             Idle();
         }
 
         public void ApplyOptions(PetOptions value)
         {
+            bool modeChanged = options == null || options.Driving != value.Driving;
+            bool resizeDrive = options != null && value.Driving && options.Size != value.Size;
             options = value;
             Topmost = value.Topmost;
             Width = Math.Max(215, value.Size * 1.80);
             Height = 44 + value.Size * 1.28;
+            if (value.Driving)
+            {
+                var car = Art.Pose("drive");
+                double carHeight = Math.Min(value.Size * 1.13, value.Size * 1.62 * car.PixelHeight / car.PixelWidth);
+                Height = 45 + carHeight + FloorPadding;
+            }
             if (toy != null) toy.Topmost = Topmost;
+            if (bay != null) bay.Topmost = Topmost;
+            if (modeChanged || resizeDrive)
+            {
+                CancelPress();
+                pendingClick = secondClick = false;
+                singleClick.Stop();
+                facesRight = !value.Driving;
+                ParkDriving();
+            }
             if (!value.Roam && state == MotionState.Walk) Idle();
             if (!value.Bubbles) bubble = null;
             if (handle != IntPtr.Zero)
@@ -129,6 +151,7 @@ namespace Mistpaw
         public void SetFocus(bool active)
         {
             focused = active;
+            if (active && options.Driving) flashAt = double.NegativeInfinity;
             if (active) Change(MotionState.Focus, double.PositiveInfinity);
             else Idle();
             Paint();
@@ -136,6 +159,11 @@ namespace Mistpaw
 
         public void Rehome()
         {
+            if (options.Driving)
+            {
+                CancelPress(); singleClick.Stop(); pendingClick = secondClick = false;
+                ParkDriving();
+            }
             if (state == MotionState.Walk || state == MotionState.Yarn || state == MotionState.Chase || state == MotionState.Boxes)
                 Idle();
             area = Forms.Screen.PrimaryScreen.WorkingArea;
@@ -149,6 +177,7 @@ namespace Mistpaw
             through = enabled;
             if (enabled)
             {
+                if (options.Driving) ParkDriving();
                 if (state == MotionState.Boxes) { Idle(); Paint(); }
                 CancelPress();
                 pendingClick = false;
@@ -159,6 +188,28 @@ namespace Mistpaw
 
         public void Act(string action)
         {
+            singleClick.Stop();
+            pendingClick = false;
+            if (options.Driving)
+            {
+                switch (action)
+                {
+                    case "flash":
+                        flashAt = clock.Elapsed.TotalSeconds;
+                        frames.Interval = TimeSpan.FromMilliseconds(32);
+                        Tell("车灯亮两下，跟你打招呼。");
+                        break;
+                    case "cruise": case "reverse":
+                        StartDriving(action == "reverse");
+                        break;
+                    case "park":
+                        ParkDriving();
+                        Tell("停好啦。");
+                        break;
+                }
+                Paint();
+                return;
+            }
             switch (action)
             {
                 case "pet":
@@ -219,16 +270,19 @@ namespace Mistpaw
         private void Change(MotionState next, double seconds)
         {
             if (state == MotionState.Yarn && next != MotionState.Yarn && toy != null) toy.Hide();
+            if (state == MotionState.Reverse && next != MotionState.Reverse && bay != null) bay.Hide();
+            if (next != MotionState.Cruise && next != MotionState.Reverse) { road = null; reversing = false; }
             state = next;
             elapsed = 0;
             duration = seconds;
-            frames.Interval = TimeSpan.FromMilliseconds(next == MotionState.Sit || next == MotionState.Sleep ||
+            frames.Interval = TimeSpan.FromMilliseconds(next == MotionState.DriveIdle || next == MotionState.Sit || next == MotionState.Sleep ||
                 next == MotionState.Doze || next == MotionState.Focus ? 100 : 32);
         }
 
         private void Idle()
         {
             if (focused) { Change(MotionState.Focus, double.PositiveInfinity); return; }
+            if (options.Driving) { Change(MotionState.DriveIdle, double.PositiveInfinity); return; }
             Change(MotionState.Sit, double.PositiveInfinity);
             double[] waits = { 18, 10, 5 };
             nextIdle = waits[Math.Max(0, Math.Min(2, options.Activity))] * (.85 + random.NextDouble() * .7);
@@ -312,6 +366,58 @@ namespace Mistpaw
             else if (elapsed - catchTime > .85) Idle();
         }
 
+        private void ParkDriving()
+        {
+            flashAt = double.NegativeInfinity;
+            bubble = null;
+            Idle();
+        }
+
+        private void StartDriving(bool park)
+        {
+            if (handle == IntPtr.Zero || !IsVisible) return;
+            area = Forms.Screen.FromPoint(new PxPoint((int)x, (int)y - 1)).WorkingArea;
+            RefreshScale();
+            ClampPosition();
+            var bounds = new Rect(new Point(LowX, LowY), new Point(HighX, HighY));
+            var start = new Point(x, y);
+            roadTime = wheelAngle = 0; reversing = false;
+            Change(park ? MotionState.Reverse : MotionState.Cruise, double.PositiveInfinity);
+            if (park)
+            {
+                road = DriveRoute.PullIn(start, bounds, options.Size * dpi, out facesRight);
+                if (bay == null) { bay = new ParkingBay(); bay.Owner = this; }
+                bay.Topmost = Topmost;
+                bay.Place(road.Destination, options.Size);
+                Tell("看好车位，准备倒车。");
+            }
+            else
+            {
+                road = DriveRoute.Lap(start, bounds, (235 + options.Activity * 65) * dpi);
+                Tell("出发，绕屏幕一圈！");
+            }
+        }
+
+        private void DriveStep(double dt)
+        {
+            if (road == null) return;
+            roadTime = Math.Min(road.Duration, roadTime + dt);
+            double heading;
+            Point point = road.PositionAt(roadTime, out heading, out reversing);
+            double travelled = (point - new Point(x, y)).Length;
+            double tireRadius = options.Size * 1.62 * .088 * dpi;
+            wheelAngle = (wheelAngle + (reversing ? 1 : -1) * travelled / tireRadius * 180 / Math.PI) % 360;
+            if (state == MotionState.Cruise && Math.Abs(heading) > .001) facesRight = heading > 0;
+            x = point.X; y = point.Y;
+            ClampPosition();
+            if (roadTime >= road.Duration)
+            {
+                bool parked = state == MotionState.Reverse;
+                Idle();
+                Tell(parked ? "停进去了！" : "绕完一圈，回到上路点啦。");
+            }
+        }
+
         private void Update(object sender, EventArgs e)
         {
             double now = clock.Elapsed.TotalSeconds;
@@ -325,12 +431,15 @@ namespace Mistpaw
                 var currentArea = Forms.Screen.FromPoint(new PxPoint((int)x, (int)y - 1)).WorkingArea;
                 if (currentArea != area)
                 {
+                    if (options.Driving) ParkDriving();
                     area = currentArea;
                     RefreshScale();
                     ClampPosition();
                 }
             }
             if (pressed && !dragged) { Paint(); return; }
+            if (options.Driving && now - flashAt >= .90 && (state == MotionState.DriveIdle || state == MotionState.Focus) &&
+                frames.Interval.TotalMilliseconds < 100) frames.Interval = TimeSpan.FromMilliseconds(100);
             elapsed += delta;
             if (elapsed >= duration) Idle();
             switch (state)
@@ -343,6 +452,9 @@ namespace Mistpaw
                     break;
                 case MotionState.Yarn:
                     BallStep(dt);
+                    break;
+                case MotionState.Cruise: case MotionState.Reverse:
+                    DriveStep(dt);
                     break;
                 case MotionState.Chase:
                     var pointer = Forms.Cursor.Position;
@@ -362,6 +474,7 @@ namespace Mistpaw
             if (portrait == null) return;
             double now = clock.Elapsed.TotalSeconds;
             portrait.SetBoxes(hidingBox, wrongBox, elapsed - wrongAt);
+            portrait.SetDrive(options.Driving, reversing, DriveDrawing.FlashIntensity(now - flashAt), wheelAngle);
             portrait.DrawFrame(state == MotionState.Chase && !chasingPointer ? MotionState.Sit : state,
                 elapsed, now, facesRight, options.Size,
                 options.Bubbles && now < bubbleUntil ? bubble : null, pounceTime);
@@ -414,8 +527,8 @@ namespace Mistpaw
                 if (Math.Abs(dx) < Forms.SystemInformation.DragSize.Width / 2 &&
                     Math.Abs(dy) < Forms.SystemInformation.DragSize.Height / 2) return;
                 dragged = true;
-                Change(MotionState.Carry, double.PositiveInfinity);
-                Tell("抱稳我呀。");
+                if (options.Driving) { ParkDriving(); Tell("把车放到这里。"); }
+                else { Change(MotionState.Carry, double.PositiveInfinity); Tell("抱稳我呀。"); }
             }
             area = Forms.Screen.FromPoint(pointer).WorkingArea;
             RefreshScale();
@@ -433,7 +546,7 @@ namespace Mistpaw
             if (wasDragged) { e.Handled = true; return; }
             if (secondClick)
             {
-                if (Command != null) Command("yarn");
+                if (Command != null) Command(options.Driving ? "cruise" : "yarn");
             }
             else
             {
@@ -458,7 +571,7 @@ namespace Mistpaw
             singleClick.Stop();
             if (!pendingClick) return;
             pendingClick = false;
-            if (Command != null) Command("pet");
+            if (Command != null) Command(options.Driving ? "flash" : "pet");
         }
     }
 }

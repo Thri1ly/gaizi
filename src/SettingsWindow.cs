@@ -37,7 +37,7 @@ namespace Mistpaw
         private readonly TextBlock error = new TextBlock();
         private readonly Image portrait = new Image();
         private readonly TabControl pages = new TabControl();
-        private CheckBox roamEditor, bubblesEditor, soundEditor, topmostEditor;
+        private CheckBox drivingEditor, roamEditor, bubblesEditor, soundEditor, topmostEditor;
 
         public SettingsWindow(PetOptions current, CatJournal journal, Action<PetOptions> save, Action<string> invoke)
         {
@@ -181,7 +181,10 @@ namespace Mistpaw
             sizePreview.VerticalAlignment = VerticalAlignment.Center;
             AddTo(size, sizeEditor, 0, 0);
             AddTo(size, sizePreview, 0, 1);
-            Row(appearance, "桌宠大小", "猫咪高度，100 至 260 个逻辑像素。", size, false);
+            Row(appearance, "桌宠大小", "设置角色显示尺寸，100 至 260 个逻辑像素。", size, true);
+            drivingEditor = Toggle(appearance, "驾驶模式", "让盖开车，用车灯、兜风和倒车代替日常互动。", initial.Driving, false);
+            drivingEditor.Checked += delegate { UpdatePreview(); };
+            drivingEditor.Unchecked += delegate { UpdatePreview(); };
 
             StackPanel habits = AddSection(page, "日常习惯");
             roamEditor = Toggle(habits, "自主巡视", "让它偶尔离开原地，在桌面散步。", initial.Roam);
@@ -329,7 +332,7 @@ namespace Mistpaw
             sub.Margin = new Thickness(0, 6, 0, 0);
             heading.Children.Add(sub);
             AddTo(cover, heading, 0, 0);
-            Image sleeping = new Image { Source = Art.Pose("sleep"), MaxWidth = 123, MaxHeight = 94, Stretch = Stretch.Uniform };
+            Image sleeping = new Image { Source = Art.Pose(initial.Driving ? "drive" : "sleep"), MaxWidth = 123, MaxHeight = 94, Stretch = Stretch.Uniform };
             RenderOptions.SetBitmapScalingMode(sleeping, BitmapScalingMode.HighQuality);
             AddTo(cover, sleeping, 0, 1);
             page.Children.Add(new Border {
@@ -349,8 +352,8 @@ namespace Mistpaw
             LedgerRow(ledger, "最近投喂", lastFeed);
             StackPanel quick = AddSection(page, "和它玩一会儿");
             WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 8) };
-            string[] names = { "摸摸头", "喂小鱼", "丢毛线球" };
-            string[] commands = { "pet", "feed", "yarn" };
+            string[] names = initial.Driving ? new[] { "闪灯招呼", "环屏兜风", "倒车入位", "停车休息" } : new[] { "摸摸头", "喂小鱼", "丢毛线球" };
+            string[] commands = initial.Driving ? new[] { "flash", "cruise", "reverse", "park" } : new[] { "pet", "feed", "yarn" };
             for (int i = 0; i < names.Length; i++) {
                 string command = commands[i];
                 Button button = ActionButton(names[i], delegate { invoke(command); }, "Secondary");
@@ -409,7 +412,11 @@ namespace Mistpaw
             namePreview.Text = name.Length == 0 ? PetOptions.DefaultName : name;
             sizePreview.Text = ((int)Math.Round(sizeEditor.Value)).ToString(CultureInfo.InvariantCulture);
             portrait.Height = 70 + (sizeEditor.Value - 100) * 0.35;
-            portrait.Width = portrait.Height * 1.20;
+            bool driving = drivingEditor != null && drivingEditor.IsChecked == true;
+            portrait.Width = Math.Min(170, portrait.Height * (driving ? 1.5 : 1.20));
+            portrait.Source = Art.Pose(driving ? "drive" : "sit");
+            AutomationProperties.SetName(portrait, driving ? "盖开车的大小预览" : "银黑长毛猫的大小预览");
+            if (roamEditor != null) roamEditor.IsEnabled = !driving;
         }
 
         private void Invalid(TextBox field, string message)
@@ -438,6 +445,7 @@ namespace Mistpaw
             result.Size = (int)Math.Round(sizeEditor.Value);
             result.Activity = frequencies.FindIndex(delegate(RadioButton button) { return button.IsChecked == true; });
             result.Roam = roamEditor.IsChecked == true;
+            result.Driving = drivingEditor.IsChecked == true;
             result.Bubbles = bubblesEditor.IsChecked == true;
             result.Sound = soundEditor.IsChecked == true;
             result.Topmost = topmostEditor.IsChecked == true;

@@ -23,6 +23,10 @@ jobs:
           persist-credentials: false
       - name: Build and verify both architectures
         run: bash mac/build.sh
+      - name: Verify complete laps on multiple display layouts
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror mac/tests/drive_route_test.c -o "$RUNNER_TEMP/drive-route-test"
+          "$RUNNER_TEMP/drive-route-test"
       - name: Run native AppKit checks
         run: '"mac/dist/盖.app/Contents/MacOS/Mistpaw" --self-test'
       - name: Package the signed app and offline manual

@@ -4,6 +4,13 @@
 #import "MPSettings.h"
 #import "MPState.h"
 #include <stdio.h>
+#import "MPDriveRoute.h"
+
+// Exercise identical simulation steps at a controlled speed without changing the system pointer.
+@interface MPCat (DrivingChecks)
+- (void)advanceDrive:(double)dt;
+- (void)refresh;
+@end
 
 static NSUInteger MPAssertions;
 
@@ -23,11 +30,11 @@ static NSURL *MPFindFile(NSURL *directory, NSString *name) {
 
 static void MPResources(void) {
     NSDictionary *meta = NSBundle.mainBundle.infoDictionary;
-    MPCheck([meta[@"CFBundleDisplayName"] isEqual:@"盖"] && [meta[@"CFBundleShortVersionString"] isEqual:@"1.0.1"] &&
+    MPCheck([meta[@"CFBundleDisplayName"] isEqual:@"盖"] && [meta[@"CFBundleShortVersionString"] isEqual:@"1.1.0"] &&
             [meta[@"CFBundleIdentifier"] isEqual:@"studio.mistpaw.desktop"], @"核对当前应用名、产品版本与兼容标识");
     NSURL *resources = NSBundle.mainBundle.resourceURL;
     NSURL *assets = [resources URLByAppendingPathComponent:@"assets" isDirectory:YES];
-    for (NSString *pose in @[@"sit", @"pet", @"sleep", @"eat", @"groom", @"carry", @"pounce", @"walk1", @"walk2"]) {
+    for (NSString *pose in @[@"sit", @"pet", @"sleep", @"eat", @"groom", @"carry", @"pounce", @"walk1", @"walk2", @"drive"]) {
         NSURL *url = [assets URLByAppendingPathComponent:[pose stringByAppendingPathExtension:@"png"]];
         NSData *data = [NSData dataWithContentsOfURL:url];
         NSBitmapImageRep *image = data ? [NSBitmapImageRep imageRepWithData:data] : nil;
@@ -97,6 +104,13 @@ static void MPSettingsChecks(MPState *state) {
         MPCheck(tabs && name && size && minutes && roam && save, @"可通过辅助功能标签找到设置控件");
         NSImageView *portrait = [home valueForKey:@"portrait"];
         CGFloat oldHeight = NSHeight(portrait.frame);
+        NSSwitch *driving = (id)MPFindView(content, NSSwitch.class, @"驾驶模式");
+        NSImage *catArt = portrait.image;
+        MPCheck(driving && driving.state==NSControlStateValueOff, @"新设置默认关闭驾驶模式");
+        driving.state=NSControlStateValueOn; MPSend(driving);
+        MPCheck(portrait.image && portrait.image!=catArt && portrait.image.size.width>portrait.image.size.height,
+                @"驾驶模式草稿即时预览整车贴图");
+        driving.state=NSControlStateValueOff; MPSend(driving);
         name.stringValue = @"  银栗  ";
         size.doubleValue = 235;
         MPSend(size);
@@ -121,16 +135,26 @@ static void MPSettingsChecks(MPState *state) {
         MPCheck(!saved && window.visible, @"拒绝空白昵称");
         [window makeFirstResponder:nil];
         name.stringValue = @"  银栗  "; roam.state = NSControlStateValueOff;
+        driving.state=NSControlStateValueOn; MPSend(driving);
         MPSend(save);
+        MPCheck([saved[@"driving"] boolValue], @"保存驾驶模式开关");
         MPCheck(!window.visible && [saved[@"name"] isEqual:@"银栗"] && [saved[@"size"] integerValue] == 235 &&
                 [saved[@"focusMinutes"] integerValue] == 1 && ![saved[@"roam"] boolValue], @"保存有效设置并关闭窗口");
     } @finally { [home close]; }
     state.options = [MPState normalize:saved];
     __block BOOL committed = NO;
+    NSMutableArray *drivingActions=[NSMutableArray array];
     MPSettings *draft = [[MPSettings alloc] initWithOptions:state.options journal:state.journal
-        save:^(NSDictionary *options) { committed = YES; } command:^(NSString *action) {}];
+        save:^(NSDictionary *options) { committed = YES; } command:^(NSString *action) { [drivingActions addObject:action]; }];
     @try {
         [draft.window orderBack:nil];
+        NSSegmentedControl *tabs=(id)MPFindView(draft.window.contentView,NSSegmentedControl.class,@"猫咪小屋页面");
+        tabs.selectedSegment=1; MPSend(tabs);
+        for (NSString *label in @[@"闪灯招呼",@"环屏兜风",@"倒车入位",@"停车休息"])
+            MPSend((id)MPFindView(draft.window.contentView,NSButton.class,label));
+        MPCheck([drivingActions isEqual:@[@"flash",@"cruise",@"reverse",@"stop"]] && !MPFindView(draft.window.contentView,NSButton.class,@"摸摸头"),
+                @"驾驶手帐使用独立车辆操作");
+        tabs.selectedSegment=0; MPSend(tabs);
         NSTextField *name = (id)MPFindView(draft.window.contentView, NSTextField.class, @"猫咪名字");
         name.stringValue = @"未保存";
         MPSend((id)MPFindView(draft.window.contentView, NSButton.class, @"取消"));
@@ -147,7 +171,7 @@ static void MPStoreChecks(MPState *state, NSURL *dir) {
     MPCheck([state save:&error], @"第二次保存并轮换好备份");
     MPState *again = [[MPState alloc] initWithDirectory:dir];
     NSDictionary *journal = again.journal;
-    MPCheck(!again.recovered && [again.options[@"name"] isEqual:@"银栗"] && [again.options[@"size"] integerValue] == 235 &&
+    MPCheck(!again.recovered && [again.options[@"driving"] boolValue] && [again.options[@"name"] isEqual:@"银栗"] && [again.options[@"size"] integerValue] == 235 &&
             [journal[@"pets"] integerValue] == 1 && [journal[@"feeds"] integerValue] == 1 &&
             [journal[@"games"] integerValue] == 1 && [journal[@"focusSessions"] integerValue] == 1 &&
             ![journal[@"lastFeedText"] isEqual:@"还没喂过小鱼"], @"重载独立存档中的偏好、四项计数和投喂时间");
@@ -172,7 +196,7 @@ static void MPMigrationChecks(NSURL *directory) {
         MPState *loaded = [[MPState alloc] initWithDirectory:folder];
         NSString *expected = [oldName isEqual:@"雾爪"] ? @"盖" : oldName;
         MPCheck([loaded.options[@"name"] isEqual:expected] && [loaded.options[@"size"] isEqual:@202] &&
-                [loaded.options[@"sound"] boolValue], [@"读取旧名字和个性设置 · " stringByAppendingString:oldName]);
+                [loaded.options[@"sound"] boolValue] && ![loaded.options[@"driving"] boolValue], [@"读取旧名字和个性设置 · " stringByAppendingString:oldName]);
         MPCheck([loaded save:&error], @"保存升级后的档案");
         NSDictionary *saved = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:file] options:0 error:&error];
         MPCheck([saved[@"version"] isEqual:@2] && [saved[@"options"][@"name"] isEqual:expected] &&
@@ -232,6 +256,76 @@ static void MPCatChecks(NSDictionary *options) {
     } @finally { [cat invalidate]; }
 }
 
+static void MPDrivingChecks(MPState *state) {
+    NSInteger games=[state.journal[@"games"] integerValue], pets=[state.journal[@"pets"] integerValue];
+    for (NSString *action in @[@"flash",@"cruise",@"reverse",@"stop"]) [state record:action at:NSDate.date];
+    MPCheck([state.journal[@"games"] integerValue]==games+2 && [state.journal[@"pets"] integerValue]==pets,
+            @"只有兜风与倒车计入游戏");
+    NSMutableArray *gestures=[NSMutableArray array];
+    MPCat *cat=[[MPCat alloc] initWithOptions:state.options command:^(NSString *action){[gestures addObject:action];} menu:^{}];
+    @try {
+        [cat rehome]; [cat setVisible:YES];
+        NSWindow *panel=MPWindowWithContent(MPCatView.class);
+        MPCatView *view=(id)panel.contentView;
+        MPCheck(view.driving && view.motion==MPDriveIdle, @"驾驶模式启动时原地停车");
+        // Dispatch to this real NSView only. No global event injection or cursor movement.
+        for (int pass=0;pass<2;pass++) {
+            for (int click=1;click<=pass+1;click++) {
+                NSEvent *e=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSZeroPoint modifierFlags:0
+                        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:panel.windowNumber context:nil
+                        eventNumber:click clickCount:click pressure:1];
+                [view mouseDown:e]; [view mouseUp:e];
+            }
+            MPRunFor(NSEvent.doubleClickInterval+.05);
+        }
+        MPCheck([gestures isEqual:@[@"flash",@"cruise"]], @"驾驶单击只闪灯，双击只兜风");
+        [cat act:@"flash"];
+        MPCheck(view.headlights,@"闪灯起始时前灯亮起");
+        [cat act:@"pet"]; MPCheck(view.motion==MPDriveIdle,@"驾驶模式忽略普通抚摸命令");
+        [cat act:@"cruise"];
+        NSRect area=panel.screen.visibleFrame, initial=panel.frame;
+        CGFloat left=NSMinX(area), right=NSMaxX(area)-NSWidth(initial);
+        CGFloat bottom=NSMinY(area), top=NSMaxY(area)-NSHeight(initial);
+        NSPoint start=initial.origin, expected=start;
+        CGFloat gaps[]={start.x-left,top-start.y,right-start.x,start.y-bottom};
+        int side=0;
+        for(int j=1;j<4;j++) if(gaps[j]<gaps[side]) side=j;
+        if(side==0) expected.x=left; else if(side==1) expected.y=top;
+        else if(side==2) expected.x=right; else expected.y=bottom;
+        unsigned cornerMask=0; BOOL inBounds=YES;
+        NSPoint corners[]={{left,bottom},{left,top},{right,top},{right,bottom}};
+        for(int i=0;i<16000 && view.motion==MPDriveCruise;i++) {
+            [cat advanceDrive:.05]; [cat refresh];
+            NSPoint p=panel.frame.origin;
+            if(p.x<left-1 || p.x>right+1 || p.y<bottom-1 || p.y>top+1) inBounds=NO;
+            for(int j=0;j<4;j++) if(hypot(p.x-corners[j].x,p.y-corners[j].y)<18) cornerMask |= 1u<<j;
+        }
+        MPCheck(inBounds && cornerMask==15 && view.motion==MPDriveIdle &&
+                hypot(panel.frame.origin.x-expected.x,panel.frame.origin.y-expected.y)<2,
+                @"在实际显示器工作区走完四角并准确回到最近的上路点");
+        [cat act:@"reverse"];
+        NSWindow *space=MPWindowWithContent(MPParkingView.class);
+        MPCheck(space && space.ignoresMouseEvents && view.motion==MPDriveReverse, @"倒车显示独立穿透车位");
+        CGFloat target=NSMidX(space.frame), startX=NSMidX(panel.frame), furthest=fabs(startX-target);
+        for(int i=0;i<500 && view.motion==MPDriveReverse;i++) {
+            [cat advanceDrive:.05]; [cat refresh]; furthest=MAX(furthest,fabs(NSMidX(panel.frame)-target));
+        }
+        MPCheck(view.motion==MPDriveIdle && !space.visible && furthest>fabs(startX-target)+12 &&
+                fabs(NSMidX(panel.frame)-target)<2,@"先前进腾位，然后倒回标记位置");
+        [cat act:@"cruise"]; [cat setFocus:YES]; [cat act:@"cruise"];
+        MPCheck(view.motion==MPDriveIdle,@"专注期间停车"); [cat setFocus:NO];
+        [cat act:@"cruise"]; [cat act:@"stop"]; MPCheck(view.motion==MPDriveIdle,@"手动中止行驶");
+        [cat act:@"reverse"]; [cat setVisible:NO]; [cat setVisible:YES];
+        MPCheck(!space.visible && view.motion==MPDriveIdle,@"隐藏收起车位并终止路线");
+        [cat act:@"cruise"]; [cat setPassThrough:YES];
+        MPCheck(view.motion==MPDriveIdle && panel.ignoresMouseEvents,@"开启鼠标穿透时停车"); [cat setPassThrough:NO];
+        [cat act:@"cruise"]; [cat rehome]; MPCheck(view.motion==MPDriveIdle,@"召回时停车");
+        NSMutableDictionary *normal=[state.options mutableCopy]; normal[@"driving"]=@NO;
+        [cat act:@"reverse"]; [cat applyOptions:normal]; [cat act:@"pet"];
+        MPCheck(!space.visible && !view.driving && view.motion==MPPet,@"切回普通模式后中止倒车并恢复摸头");
+    } @finally { [cat invalidate]; }
+}
+
 int MPSelfTest(void) {
     MPAssertions = 0;
     NSString *leaf = [@"Mistpaw-self-test-" stringByAppendingString:NSUUID.UUID.UUIDString];
@@ -249,7 +343,10 @@ int MPSelfTest(void) {
         MPMigrationChecks(dir);
         MPSettingsChecks(state);
         MPStoreChecks(state, dir);
-        MPCatChecks(state.options);
+        NSMutableDictionary *normal = [state.options mutableCopy];
+        normal[@"driving"] = @NO;
+        MPCatChecks(normal);
+        MPDrivingChecks(state);
         code = 0;
     } @catch (NSException *exception) {
         fprintf(stdout, "ERROR %s\n", exception.reason.UTF8String ?: "Objective-C exception");

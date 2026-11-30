@@ -62,6 +62,12 @@ namespace Mistpaw
         private FormattedText bubbleText, largeZ, smallZ;
         private int hidingBox, wrongBox;
         private double wrongAge;
+        private bool driving, reversing;
+        private double flash, wheelAngle;
+        public void SetDrive(bool enabled, bool backing, double lights, double angle)
+        {
+            driving = enabled; reversing = backing; flash = lights; wheelAngle = angle;
+        }
         public void SetBoxes(int hidden, int wrong, double age)
         {
             hidingBox = hidden;
@@ -118,6 +124,13 @@ namespace Mistpaw
             base.OnRender(dc);
             if (ActualWidth < 1 || ActualHeight < 1) return;
             double s = catSize, cx = ActualWidth / 2, floor = ActualHeight - s * .08;
+            if (driving)
+            {
+                double carTop = DriveDrawing.Draw(dc, Picture("drive"), cx, floor, catSize, right,
+                    state == MotionState.Cruise || state == MotionState.Reverse, reversing, phase, flash, wheelAngle);
+                if (!String.IsNullOrWhiteSpace(message)) DrawBubble(dc, cx, Math.Max(3, carTop - 41));
+                return;
+            }
             if (state == MotionState.Boxes)
             {
                 double top = BoxDrawing.Draw(dc, ActualWidth, floor, s, time,

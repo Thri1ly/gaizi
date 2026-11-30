@@ -1,5 +1,6 @@
 #import "MPCat.h"
 #import "MPCatView.h"
+#import "MPDriveRoute.h"
 #import <math.h>
 
 static double MPNow(void) { return NSProcessInfo.processInfo.systemUptime; }
@@ -59,7 +60,9 @@ static NSPanel *MPPanel(NSString *title) {
 @end
 
 @implementation MPCat {
-    NSPanel *_panel, *_toy;
+    NSPanel *_panel, *_toy, *_parking;
+    MPDriveRoute _route;
+    double _flashStarted, _wheelAngle;
     MPCatView *_view;
     MPYarnView *_yarnView;
     void (^_command)(NSString *);
@@ -83,6 +86,7 @@ static NSPanel *MPPanel(NSString *title) {
     _menu = [menu copy];
     _right = YES;
     _wrong = -1;
+    _flashStarted = -INFINITY;
     _panel = MPPanel(@"盖 · 桌宠");
     _view = [[MPCatView alloc] initWithFrame:_panel.contentView.bounds];
     _view.input = self;
@@ -94,6 +98,7 @@ static NSPanel *MPPanel(NSString *title) {
     return self;
 }
 
+- (BOOL)driving { return [_options[@"driving"] boolValue]; }
 - (BOOL)sleeping { return _state == MPSleep; }
 - (BOOL)visible { return _running; }
 - (CGFloat)catSize { return MPClamp([_options[@"size"] doubleValue], 100, 260); }
@@ -115,10 +120,10 @@ static NSPanel *MPPanel(NSString *title) {
 - (void)screensChanged:(NSNotification *)note {
     NSScreen *screen = MPScreenNear(_feet);
     if (screen) { _area = screen.visibleFrame; [self place]; }
-    if (_state == MPYarn) [self idle];
+    if (_state == MPYarn || self.driving) [self idle];
 }
 - (void)rehome {
-    if (_state == MPWalk || _state == MPYarn || _state == MPChase || _state == MPBoxes) [self idle];
+    if (self.driving || _state == MPWalk || _state == MPYarn || _state == MPChase || _state == MPBoxes) [self idle];
     NSScreen *screen = NSScreen.screens.firstObject;
     if (!screen) return;
     _area = screen.visibleFrame;
@@ -126,11 +131,19 @@ static NSPanel *MPPanel(NSString *title) {
     [self place]; [self refresh];
 }
 - (void)applyOptions:(NSDictionary *)options {
+    BOOL changed = self.driving != [options[@"driving"] boolValue];
+    BOOL resized = [_options[@"size"] integerValue] != [options[@"size"] integerValue];
     _options = [options copy];
+    _view.driving = self.driving;
+    if (changed || (self.driving && resized)) {
+        [self clearInput]; [self idle];
+        _right = NO; _flashStarted = -INFINITY; _speech = nil;
+    }
     _view.size = self.catSize;
-    [_panel setContentSize:NSMakeSize(MAX(215, 1.80*self.catSize), 44 + 1.28*self.catSize)];
+    [_panel setContentSize:NSMakeSize(MAX(215, 1.80*self.catSize), self.driving ? 42+.91*self.catSize : 44+1.28*self.catSize)];
     _panel.level = [_options[@"topmost"] boolValue] ? NSFloatingWindowLevel : NSNormalWindowLevel;
     _toy.level = _panel.level;
+    _parking.level = _panel.level;
     if (![_options[@"roam"] boolValue] && _state == MPWalk) [self idle];
     if (![_options[@"bubbles"] boolValue]) _speech = nil;
     [self place]; [self refresh];
@@ -139,7 +152,7 @@ static NSPanel *MPPanel(NSString *title) {
     _pass = flag;
     if (flag) {
         [self clearInput];
-        if (_state == MPBoxes || _state == MPCarry) [self idle];
+        if (self.driving || _state == MPBoxes || _state == MPCarry) [self idle];
     }
     [self updateHitTest]; [self refresh];
 }
@@ -158,7 +171,7 @@ static NSPanel *MPPanel(NSString *title) {
     } else {
         [_ticker invalidate]; _ticker = nil;
         [self clearInput];
-        if (_state == MPYarn || _state == MPChase || _state == MPBoxes || _state == MPCarry) [self idle];
+        if (self.driving || _state == MPYarn || _state == MPChase || _state == MPBoxes || _state == MPCarry) [self idle];
         [_toy orderOut:nil]; [_panel orderOut:nil];
     }
 }
@@ -167,7 +180,7 @@ static NSPanel *MPPanel(NSString *title) {
     [self setVisible:NO];
     [self clearInput];
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    [_toy close]; [_panel close];
+    [_parking close]; [_toy close]; [_panel close];
     _view.input = nil; _command = nil; _menu = nil;
     _dead = YES;
 }
@@ -177,12 +190,13 @@ static NSPanel *MPPanel(NSString *title) {
 }
 - (void)change:(MPCatMotion)state duration:(double)duration {
     if (_state == MPYarn && state != MPYarn) [_toy orderOut:nil];
+    if (_state == MPDriveReverse && state != MPDriveReverse) [_parking orderOut:nil];
     _state = state;
     _elapsed = 0;
     _duration = duration;
 }
 - (void)idle {
-    [self change:_focused ? MPFocus : MPSit duration:INFINITY];
+    [self change:(self.driving ? MPDriveIdle : (_focused ? MPFocus : MPSit)) duration:INFINITY];
     const double waits[] = {18,10,5};
     _idleAfter = waits[self.activity] * (.85 + MPUnit() * .7);
 }
@@ -196,6 +210,16 @@ static NSPanel *MPPanel(NSString *title) {
 - (void)act:(NSString *)action {
     // A menu action supersedes any click still awaiting double-click disambiguation.
     [self clearInput];
+    if (self.driving) {
+        if ([action isEqual:@"flash"]) {
+            _flashStarted=MPNow(); [self tell:@"闪两下灯，和你打个招呼。"];
+        } else if ([action isEqual:@"stop"]) {
+            [self idle]; [self tell:@"停好啦。"];
+        } else if (!_focused && _running && ([action isEqual:@"cruise"] || [action isEqual:@"reverse"])) {
+            [self startDrive:[action isEqual:@"reverse"]];
+        }
+        return;
+    }
     if ([action isEqualToString:@"pet"]) {
         [self change:MPPet duration:2.8];
         [self tell:@[@"呼噜，呼噜……", @"再摸摸耳朵。", @"把脑袋交给你。"][arc4random_uniform(3)]];
@@ -233,6 +257,47 @@ static NSPanel *MPPanel(NSString *title) {
     double k = MIN(1.0,speed*dt/distance);
     _feet = NSMakePoint(_feet.x + dx*k, _feet.y+dy*k);
     [self place]; return k>=1.0;
+}
+- (void)startDrive:(BOOL)reverse {
+    NSPoint low = [self constrain:NSMakePoint(NSMinX(_area),NSMinY(_area))];
+    NSPoint high = [self constrain:NSMakePoint(NSMaxX(_area),NSMaxY(_area))];
+    MPDrivePoint start = {_feet.x,_feet.y};
+    if (!reverse) {
+        _route = MPCircuit(start,(MPDrivePoint){low.x,low.y},(MPDrivePoint){high.x,high.y});
+        [self change:MPDriveCruise duration:INFINITY];
+        [self tell:@"出发，绕桌面一圈！"];
+        return;
+    }
+    // Keep the car facing the same direction for both legs: nose forward,
+    // then reverse past the starting point into the marked space if room permits.
+    _right = high.x-start.x >= start.x-low.x;
+    double sign = _right ? 1 : -1;
+    NSPoint ahead = [self constrain:NSMakePoint(start.x+sign*self.catSize*.63,start.y)];
+    NSPoint spot = [self constrain:NSMakePoint(start.x-sign*self.catSize*.76,start.y)];
+    _route = (MPDriveRoute){.points={{ahead.x,ahead.y},{spot.x,spot.y}},.count=2};
+    [self change:MPDriveReverse duration:INFINITY];
+    if (!_parking) {
+        _parking = MPPanel(@"盖 · 停车位");
+        _parking.ignoresMouseEvents = YES;
+        _parking.contentView = [[MPParkingView alloc] initWithFrame:NSZeroRect];
+    }
+    double width = self.catSize*1.70, height = self.catSize*.31;
+    _parking.level = _panel.level;
+    [_parking setFrame:NSMakeRect(spot.x-width*.5,MAX(NSMinY(_area),spot.y-height*.34),width,height) display:YES];
+    [_parking orderWindow:NSWindowBelow relativeTo:_panel.windowNumber];
+    [self tell:@"看好车位，准备倒车。"];
+}
+- (void)advanceDrive:(double)dt {
+    MPDrivePoint point = {_feet.x,_feet.y};
+    BOOL reverse = _state==MPDriveReverse;
+    double speed = reverse ? (_route.next==0 ? 102 : 82) : (210+48*self.activity);
+    BOOL arrived = MPDriveAdvance(&_route,&point,MAX(0.,dt)*speed);
+    if (!reverse && fabs(point.x-_feet.x)>.01) _right=point.x>_feet.x;
+    double travelled=hypot(point.x-_feet.x,point.y-_feet.y);
+    _wheelAngle += travelled/(self.catSize*.12)*(reverse && _route.next>=1 ? -1 : 1);
+    _feet=NSMakePoint(point.x,point.y);
+    [self place];
+    if (arrived) { [self idle]; [self tell:reverse ? @"倒进车位啦。" : @"绕完一圈，停好啦。"]; }
 }
 - (void)launchBall {
     [self change:MPYarn duration:10];
@@ -288,6 +353,7 @@ static NSPanel *MPPanel(NSString *title) {
             case MPSit: if (_elapsed >= _idleAfter) [self chooseIdle]; break;
             case MPWalk: if ([self approach:_goal speed:64+24*self.activity delta:dt]) [self idle]; break;
             case MPYarn: [self advanceBall:dt]; break;
+            case MPDriveCruise: case MPDriveReverse: [self advanceDrive:dt]; break;
             case MPChase: {
                 NSPoint p = NSEvent.mouseLocation;
                 double gap = self.catSize*.42, dx = p.x-_feet.x;
@@ -299,7 +365,7 @@ static NSPanel *MPPanel(NSString *title) {
             default: break;
         }
     }
-    BOOL slow = _state == MPSit || _state == MPSleep || _state == MPDoze || _state == MPFocus;
+    BOOL slow = (_state == MPDriveIdle && now-_flashStarted>1) || _state == MPSit || _state == MPSleep || _state == MPDoze || _state == MPFocus;
     if (!slow || now-_lastPaint>=.09) [self refresh];
     [self updateHitTest];
 }
@@ -308,7 +374,10 @@ static NSPanel *MPPanel(NSString *title) {
     _lastPaint = now;
     _view.motion = _state == MPChase && !_following ? MPSit : _state;
     _view.elapsed = _elapsed; _view.phase = now; _view.facesRight = _right;
-    _view.pounceAt = _pounceAt;
+    _view.pounceAt = _pounceAt; _view.wheelAngle = _wheelAngle;
+    _view.reversing = _state==MPDriveReverse && _route.next>=1;
+    double flash=now-_flashStarted;
+    _view.headlights = self.driving && ((flash>=0 && flash<.18) || (flash>=.34 && flash<.54));
     _view.hiddenBox = _hiding; _view.wrongBox = _wrong; _view.wrongAge = _elapsed-_wrongAt;
     _view.bubble = now < _bubbleUntil ? _speech : nil;
     _view.needsDisplay = YES;
@@ -340,7 +409,7 @@ static NSPanel *MPPanel(NSString *title) {
     BOOL pending = _clickTimer != nil;
     _doubleClick = pending && event.clickCount >= 2 && hypot(p.x-_lastClick.x,p.y-_lastClick.y)<10;
     [_clickTimer invalidate]; _clickTimer = nil;
-    if (pending && !_doubleClick && _command) _command(@"pet");
+    if (pending && !_doubleClick && _command) _command(self.driving ? @"flash" : @"pet");
     _pressed = YES; _carried = NO; _downCursor = p; _downFeet = _feet;
 }
 - (void)drag:(NSEvent *)event {
@@ -349,7 +418,8 @@ static NSPanel *MPPanel(NSString *title) {
     double dx=p.x-_downCursor.x, dy=p.y-_downCursor.y;
     if (!_carried) {
         if (hypot(dx,dy)<4) return;
-        _carried=YES; [self change:MPCarry duration:INFINITY]; [self tell:@"抱稳我呀。"];
+        _carried=YES; [self change:(self.driving ? MPDriveIdle : MPCarry) duration:INFINITY];
+        [self tell:self.driving ? @"换个地方停车。" : @"抱稳我呀。"];
     }
     NSScreen *screen = MPScreenNear(p);
     if (screen) _area=screen.visibleFrame;
@@ -361,7 +431,7 @@ static NSPanel *MPPanel(NSString *title) {
     if (_carried) { _carried = NO; [self idle]; [self refresh]; return; }
     if (_doubleClick) {
         _doubleClick = NO;
-        if (_command) _command(@"yarn");
+        if (_command) _command(self.driving ? @"cruise" : @"yarn");
         return;
     }
     _lastClick = NSEvent.mouseLocation;
@@ -370,7 +440,7 @@ static NSPanel *MPPanel(NSString *title) {
         MPCat *cat = weakSelf;
         if (!cat) return;
         cat->_clickTimer = nil;
-        if (cat->_command) cat->_command(@"pet");
+        if (cat->_command) cat->_command(cat.driving ? @"flash" : @"pet");
     }];
     [NSRunLoop.mainRunLoop addTimer:_clickTimer forMode:NSRunLoopCommonModes];
 }

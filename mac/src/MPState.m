@@ -3,7 +3,7 @@
 
 static NSDictionary *defaults(void) {
     return @{@"name": @"盖", @"size": @160, @"roam": @YES, @"activity": @1,
-             @"bubbles": @YES, @"sound": @NO, @"topmost": @YES, @"focusMinutes": @25};
+             @"driving": @NO, @"bubbles": @YES, @"sound": @NO, @"topmost": @YES, @"focusMinutes": @25};
 }
 
 static NSInteger bounded(id value, NSInteger low, NSInteger high, NSInteger fallback) {
@@ -38,7 +38,7 @@ static NSInteger bounded(id value, NSInteger low, NSInteger high, NSInteger fall
     result[@"size"] = @(bounded(input[@"size"], 100, 260, 160));
     result[@"activity"] = @(bounded(input[@"activity"], 0, 2, 1));
     result[@"focusMinutes"] = @(bounded(input[@"focusMinutes"], 1, 180, 25));
-    for (NSString *key in @[@"roam", @"bubbles", @"sound", @"topmost"])
+    for (NSString *key in @[@"roam", @"bubbles", @"sound", @"topmost", @"driving"])
         if ([input[key] isKindOfClass:NSNumber.class]) result[key] = @([input[key] boolValue]);
     return result.copy;
 }
@@ -95,7 +95,7 @@ static NSInteger bounded(id value, NSInteger low, NSInteger high, NSInteger fall
     static NSDictionary *keys;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ keys = @{@"pet": @"pets", @"feed": @"feeds", @"yarn": @"games",
-                                    @"chase": @"games", @"boxes": @"games", @"focus-complete": @"focusSessions"}; });
+                                    @"chase": @"games", @"boxes": @"games", @"cruise": @"games", @"reverse": @"games", @"focus-complete": @"focusSessions"}; });
     NSString *key = keys[action];
     if (!key) return;
     _counts[key] = @(MIN(INT32_MAX, [_counts[key] integerValue] + 1));

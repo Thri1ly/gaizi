@@ -104,7 +104,8 @@ static NSImage *MPPortrait(NSString *pose) {
 @property(nonatomic, strong) NSImageView *portrait;
 @property(nonatomic, strong) NSSlider *sizeSlider;
 @property(nonatomic, strong) NSSegmentedControl *activity;
-@property(nonatomic, strong) NSSwitch *roam, *bubbles, *sound, *topmost;
+@property(nonatomic, strong) NSSwitch *roam, *bubbles, *sound, *topmost, *driving;
+@property(nonatomic, strong) NSImage *catPreview, *carPreview;
 @property(nonatomic, strong) NSMutableArray<NSTextField *> *counts;
 @end
 
@@ -240,7 +241,9 @@ static NSImage *MPPortrait(NSString *pose) {
     self.previewName = MPLabel(@"", 25, NSFontWeightSemibold, 0xFFFEF6);
     NSTextField *breed = MPLabel(@"银黑虎斑  ·  长毛", 12, NSFontWeightRegular, 0xCDDDCD);
     self.portrait = [NSImageView new];
-    self.portrait.image = MPPortrait(@"sit");
+    self.catPreview = MPPortrait(@"sit");
+    self.carPreview = MPPortrait(@"drive");
+    self.portrait.image = self.catPreview;
     self.portrait.imageScaling = NSImageScaleProportionallyUpOrDown;
     self.portrait.imageAlignment = NSImageAlignBottom;
     [self.portrait setAccessibilityLabel:@"银黑长毛猫，大小预览"];
@@ -253,7 +256,9 @@ static NSImage *MPPortrait(NSString *pose) {
         MPFrame(owner.previewName, 19, 40, w - 190, 36);
         MPFrame(breed, 20, 82, w - 190, 19);
         CGFloat ph = 65 + (owner.sizeSlider.doubleValue - 100) * .31;
-        MPFrame(owner.portrait, w - 27 - ph * 1.25, h - ph - 3, ph * 1.25, ph);
+        BOOL driving = owner.driving.state == NSControlStateValueOn;
+        CGFloat pw = ph * (driving ? 1.60 : 1.25);
+        MPFrame(owner.portrait, w - 16 - pw, h - ph - 3, pw, ph);
     };
     return hero;
 }
@@ -295,7 +300,7 @@ static NSImage *MPPortrait(NSString *pose) {
     CGFloat y = 16;
     [self addBlock:[self preview] document:doc y:y height:120];
     y += 120;
-    MPSettingsView *look = [self card:doc title:@"外观" y:&y rowHeights:@[@58, @58]];
+    MPSettingsView *look = [self card:doc title:@"外观" y:&y rowHeights:@[@58, @58, @58]];
     self.nameField = [[NSTextField alloc] initWithFrame:NSZeroRect];
     self.nameField.stringValue = self.original[@"name"] ?: @"盖";
     self.nameField.delegate = self;
@@ -316,6 +321,8 @@ static NSImage *MPPortrait(NSString *pose) {
         MPFrame(owner.sizeValue, NSWidth(v.bounds) - 36, 4, 36, 21);
     };
     [self formRow:look y:58 title:@"桌宠大小" hint:@"猫咪高度，可设为 100 至 260 点。" editor:size toggle:NO];
+    self.driving = [self toggle:look y:116 title:@"驾驶模式" hint:@"换上座驾，双击出发。保存后生效。" key:@"driving"];
+    self.driving.target = self; self.driving.action = @selector(updatePreview:);
     MPSettingsView *habits = [self card:doc title:@"日常习惯" y:&y rowHeights:@[@58, @58, @58, @58, @58]];
     self.roam = [self toggle:habits y:0 title:@"自主巡视" hint:@"让它偶尔离开原地，在桌面散步。" key:@"roam"];
     self.activity = [NSSegmentedControl segmentedControlWithLabels:@[@"悠闲", @"日常", @"活泼"]
@@ -387,12 +394,15 @@ static NSImage *MPPortrait(NSString *pose) {
     }
     self.lastFeed = MPLabel(@"", 13, NSFontWeightRegular, 0x566258);
     [self ledgerRow:ledger y:176 label:@"最近投喂" value:self.lastFeed];
-    MPSettingsView *play = [self card:doc title:@"和它玩一会儿" y:&y rowHeights:@[@56]];
-    NSArray *titles = @[@"摸摸头", @"喂小鱼", @"丢毛线球"], *actions = @[@"pet", @"feed", @"yarn"];
+    BOOL driving = [self.original[@"driving"] boolValue];
+    NSArray *titles = driving ? @[@"闪灯招呼", @"环屏兜风", @"倒车入位", @"停车休息"] : @[@"摸摸头", @"喂小鱼", @"丢毛线球"];
+    NSArray *actions = driving ? @[@"flash", @"cruise", @"reverse", @"stop"] : @[@"pet", @"feed", @"yarn"];
+    MPSettingsView *play = [self card:doc title:driving ? @"开车去兜风" : @"和它玩一会儿" y:&y rowHeights:@[driving ? @88 : @56]];
     for (NSUInteger i = 0; i < titles.count; i++) {
         NSButton *button = [self button:titles[i] action:@selector(quickAction:)];
         button.identifier = actions[i];
-        MPFrame(button, 13 + i * 98, 15, 93, 27);
+        NSUInteger columns = driving ? 2 : 3;
+        MPFrame(button, 13 + (i % columns) * 98, 12 + (i / columns) * 36, 93, 27);
         [play addSubview:button];
     }
     [doc setFrameSize:NSMakeSize(NSWidth(doc.frame), y + 20)];
@@ -423,6 +433,9 @@ static NSImage *MPPortrait(NSString *pose) {
 - (void)updatePreview:(id)sender {
     NSString *name = [self.nameField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     self.previewName.stringValue = name.length ? name : @"盖";
+    BOOL driving = self.driving.state == NSControlStateValueOn;
+    self.portrait.image = driving ? self.carPreview : self.catPreview;
+    [self.portrait setAccessibilityLabel:driving ? @"驾驶模式座驾预览" : @"银黑长毛猫，大小预览"];
     self.previewName.toolTip = self.previewName.stringValue;
     self.sizeValue.integerValue = (NSInteger)lround(self.sizeSlider.doubleValue);
     self.portrait.superview.needsLayout = YES;
@@ -461,6 +474,7 @@ static NSImage *MPPortrait(NSString *pose) {
     NSMutableDictionary *result = [self.original mutableCopy];
     [result addEntriesFromDictionary:@{
         @"name": name, @"size": @((NSInteger)lround(self.sizeSlider.doubleValue)),
+        @"driving": @(self.driving.state == NSControlStateValueOn),
         @"roam": @(self.roam.state == NSControlStateValueOn), @"activity": @(self.activity.selectedSegment),
         @"bubbles": @(self.bubbles.state == NSControlStateValueOn), @"sound": @(self.sound.state == NSControlStateValueOn),
         @"topmost": @(self.topmost.state == NSControlStateValueOn), @"focusMinutes": @(minutes)

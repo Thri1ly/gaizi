@@ -2,7 +2,7 @@
 
 typedef NS_ENUM(NSInteger, MPCatMotion) {
     MPSit, MPWalk, MPGroom, MPDoze, MPSleep, MPPet, MPEat, MPYarn, MPChase,
-    MPCarry, MPFocus, MPBoxes
+    MPCarry, MPFocus, MPBoxes, MPDriveIdle, MPDriveCruise, MPDriveReverse
 };
 
 @protocol MPCatInput <NSObject>
@@ -20,6 +20,10 @@ typedef NS_ENUM(NSInteger, MPCatMotion) {
 @property(nonatomic) double phase;
 @property(nonatomic) double pounceAt;
 @property(nonatomic) BOOL facesRight;
+@property(nonatomic) BOOL driving;
+@property(nonatomic) BOOL headlights;
+@property(nonatomic) BOOL reversing;
+@property(nonatomic) CGFloat wheelAngle;
 @property(nonatomic) NSInteger hiddenBox;
 @property(nonatomic) NSInteger wrongBox;
 @property(nonatomic) double wrongAge;
@@ -30,4 +34,7 @@ typedef NS_ENUM(NSInteger, MPCatMotion) {
 
 @interface MPYarnView : NSView
 @property(nonatomic) CGFloat angle;
+@end
+
+@interface MPParkingView : NSView
 @end

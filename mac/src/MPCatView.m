@@ -39,7 +39,7 @@ typedef struct { NSRect rect; NSPoint pivot; CGFloat degrees; BOOL mirror; } MPP
     if (!self) return nil;
     NSMutableDictionary *images=[NSMutableDictionary dictionary];
     NSURL *dir=[NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"assets" isDirectory:YES];
-    for (NSString *pose in @[@"sit",@"walk1",@"walk2",@"pounce",@"sleep",@"groom",@"eat",@"pet",@"carry"]) {
+    for (NSString *pose in @[@"sit",@"walk1",@"walk2",@"pounce",@"sleep",@"groom",@"eat",@"pet",@"carry",@"drive"]) {
         NSURL *url=[dir URLByAppendingPathComponent:[pose stringByAppendingPathExtension:@"png"]];
         NSImage *image=[[NSImage alloc] initWithContentsOfURL:url];
         if (image) images[pose]=image;
@@ -55,6 +55,17 @@ typedef struct { NSRect rect; NSPoint pivot; CGFloat degrees; BOOL mirror; } MPP
 - (void)rightMouseDown:(NSEvent *)event { [self.input openMenu]; }
 
 - (NSImage *)portrait:(MPPortraitFrame *)frame {
+    if (_driving) {
+        NSImage *car=_art[@"drive"];
+        CGFloat width=MIN(NSWidth(self.bounds)-12,_size*1.58);
+        CGFloat height=width*car.size.height/MAX(1.,car.size.width);
+        CGFloat ground=_size*.08;
+        BOOL moving=_motion==MPDriveCruise || _motion==MPDriveReverse;
+        frame->rect=NSMakeRect(NSMidX(self.bounds)-width*.5,ground+(moving?.7*MPWave(_elapsed*2.4):0),width,height);
+        frame->pivot=NSMakePoint(NSMidX(frame->rect),NSMinY(frame->rect));
+        frame->degrees=0; frame->mirror=_facesRight;
+        return car;
+    }
     NSString *pose=@"sit";
     double h=1, lift=0, tilt=0, breath=.006*MPWave(_phase*.33);
     BOOL walk=_motion==MPWalk || _motion==MPChase || (_motion==MPYarn && _elapsed>.42 && _pounceAt<0);
@@ -170,6 +181,38 @@ typedef struct { NSRect rect; NSPoint pivot; CGFloat degrees; BOOL mirror; } MPP
     MPStroke(c,0x303D39,1.2); CGContextDrawPath(c,kCGPathFillStroke);
     MPOval(c,CGRectMake(-8,0,2,2),0x303D39,1); CGContextRestoreGState(c);
 }
+// Coordinates follow the actual 1024 × 510 source art, with y measured from the ground.
+- (void)drawCarDetails:(CGContextRef)c rect:(NSRect)r image:(NSImage *)image {
+    double w=NSWidth(r),h=NSHeight(r);
+    if (_motion==MPDriveCruise || _motion==MPDriveReverse) {
+        for (NSInteger i=0;i<2;i++) {
+            double cx=NSMinX(r)+w*(i==0?.182:.797), cy=NSMinY(r)+h*.178;
+            double rx=w*(i==0?.060:.064), ry=h*.128;
+            CGContextSaveGState(c);
+            CGContextAddEllipseInRect(c,CGRectMake(cx-rx,cy-ry,rx*2,ry*2)); CGContextClip(c);
+            CGContextTranslateCTM(c,cx,cy); CGContextScaleCTM(c,rx,ry);
+            CGContextRotateCTM(c,_wheelAngle);
+            CGContextScaleCTM(c,1/rx,1/ry); CGContextTranslateCTM(c,-cx,-cy);
+            [image drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:NO hints:nil];
+            CGContextRestoreGState(c);
+        }
+    }
+    if (_reversing) {
+        CGPoint tail[]={{NSMinX(r)+.913*w,NSMinY(r)+.45*h},{NSMinX(r)+.961*w,NSMinY(r)+.464*h},
+                        {NSMinX(r)+.982*w,NSMinY(r)+.478*h}};
+        MPLine(c,tail,3,0xFC5F50,MAX(2.,w*.019));
+        MPLine(c,tail,3,0xFFEBD9,MAX(1.,w*.006));
+    }
+    if (!_headlights) return;
+    CGPoint led[]={{.022,.372},{.045,.391},{.089,.407},{.109,.412}};
+    CGContextSaveGState(c); CGContextTranslateCTM(c,r.origin.x,r.origin.y); CGContextScaleCTM(c,w,h);
+    CGContextSetAlpha(c,.53);
+    MPPolygon(c,(CGPoint[]){{.073,.394},{-.053,.46},{-.053,.305},{.025,.372}},4,0xF7D984,0,0);
+    CGContextRestoreGState(c);
+    for (int i=0;i<4;i++) { led[i].x=NSMinX(r)+led[i].x*w; led[i].y=NSMinY(r)+led[i].y*h; }
+    MPLine(c,led,4,0xFFE197,MAX(2.,w*.021));
+    MPLine(c,led,4,0xFFFFEF,MAX(1.,w*.009));
+}
 - (void)drawPortrait:(CGContextRef)c {
     MPPortraitFrame f; NSImage *img=[self portrait:&f]; if (!img) return;
     CGFloat cx=NSMidX(self.bounds), floorY=_size*.08, h=NSHeight(f.rect), w=NSWidth(f.rect);
@@ -179,6 +222,7 @@ typedef struct { NSRect rect; NSPoint pivot; CGFloat degrees; BOOL mirror; } MPP
     CGContextScaleCTM(c,f.mirror?-1:1,1); CGContextTranslateCTM(c,-f.pivot.x,-f.pivot.y);
     [img drawInRect:f.rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
         fraction:1 respectFlipped:NO hints:nil];
+    if (_driving) [self drawCarDetails:c rect:f.rect image:img];
     CGContextRestoreGState(c);
     if (_motion==MPPet) [self drawHearts:c at:NSMakePoint(cx+w*.24,NSMinY(f.rect)+h*.82)];
     if (_motion==MPEat) [self drawMeal:c at:NSMakePoint(cx+MIN(w*.35,_size*.46),floorY+2)];
@@ -267,5 +311,20 @@ typedef struct { NSRect rect; NSPoint pivot; CGFloat degrees; BOOL mirror; } MPP
         MPStroke(c,i>=4?0xFFD5AB:0xB86553,1.25); CGContextStrokePath(c);
     }
     CGContextRestoreGState(c);
+}
+@end
+
+
+@implementation MPParkingView
+- (BOOL)isOpaque { return NO; }
+- (void)drawRect:(NSRect)dirty {
+    CGContextRef c=NSGraphicsContext.currentContext.CGContext;
+    CGContextClearRect(c,dirty);
+    NSRect box=NSInsetRect(self.bounds,2,2);
+    NSBezierPath *path=[NSBezierPath bezierPathWithRoundedRect:box xRadius:4 yRadius:4];
+    [[MPColor(0x254E4C) colorWithAlphaComponent:.68] setFill]; [path fill];
+    CGFloat dash[]={7,4}; [path setLineDash:dash count:2 phase:0];
+    [MPColor(0xD7E8CA) setStroke]; path.lineWidth=1.8; [path stroke];
+    MPText(@"P",NSMakePoint(NSMinX(box)+7,NSMidY(box)-8),12,0xFFFFFF,1);
 }
 @end

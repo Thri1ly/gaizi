@@ -61,7 +61,7 @@ static NSString *const recallSignal = @"studio.mistpaw.desktop.recall";
     [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(receiveRecall:) name:recallSignal object:nil];
     [_cat rehome];
     [_cat setVisible:YES];
-    [_cat tell:_state.recovered ? @"已恢复可用的猫咪存档。" : @"点我摸摸头，辅助点按找玩具。"];
+    [_cat tell:_state.recovered ? @"已恢复可用的猫咪存档。" : ([_state.options[@"driving"] boolValue] ? @"点我闪灯，双击兜风。" : @"点我摸摸头，辅助点按找玩具。")];
 }
 - (void)setupApplicationMenu {
     NSMenu *main = [NSMenu new];
@@ -102,10 +102,15 @@ static NSString *const recallSignal = @"studio.mistpaw.desktop.recall";
     if (_completed) [self addItem:@"本次专注已完成 ✓" action:nil];
     if (_storageError) [self addItem:@"当前存档暂时无法保存" action:nil];
     [menu addItem:NSMenuItem.separatorItem];
-    [self addItem:@"摸摸头" action:@"pet"]; [self addItem:@"喂小鱼" action:@"feed"];
-    [self addItem:@"丢毛线球" action:@"yarn"]; [self addItem:@"追逐光标" action:@"chase"];
-    [self addItem:@"纸箱捉迷藏" action:@"boxes"];
-    [self addItem:_cat.sleeping ? @"叫醒它" : @"睡一会儿" action:@"sleep-toggle"];
+    if ([_state.options[@"driving"] boolValue]) {
+        [self addItem:@"闪灯招呼" action:@"flash"]; [self addItem:@"环屏兜风" action:@"cruise"];
+        [self addItem:@"倒车入位" action:@"reverse"]; [self addItem:@"停车休息" action:@"stop"];
+    } else {
+        [self addItem:@"摸摸头" action:@"pet"]; [self addItem:@"喂小鱼" action:@"feed"];
+        [self addItem:@"丢毛线球" action:@"yarn"]; [self addItem:@"追逐光标" action:@"chase"];
+        [self addItem:@"纸箱捉迷藏" action:@"boxes"];
+        [self addItem:_cat.sleeping ? @"叫醒它" : @"睡一会儿" action:@"sleep-toggle"];
+    }
     [menu addItem:NSMenuItem.separatorItem];
     [self addItem:_deadline ? [NSString stringWithFormat:@"结束专注   %@",[self remaining]] :
           [NSString stringWithFormat:@"专注陪伴   %@ 分钟",_state.options[@"focusMinutes"]] action:@"focus"];
@@ -173,13 +178,23 @@ static NSString *const recallSignal = @"studio.mistpaw.desktop.recall";
     [self updateStatus];
 }
 - (void)performAction:(NSString *)action {
-    if ([@[@"pet",@"feed",@"yarn",@"chase",@"boxes"] containsObject:action]) {
+    BOOL driving = [_state.options[@"driving"] boolValue];
+    if ([@[@"flash",@"cruise",@"reverse",@"stop"] containsObject:action]) {
+        if (!driving) return;
+        [_cat setVisible:YES];
+        BOOL trip = [action isEqual:@"cruise"] || [action isEqual:@"reverse"];
+        if (trip) [self stopFocus:NO];
+        [_cat act:action];
+        if (trip) [self record:action];
+    } else if ([@[@"pet",@"feed",@"yarn",@"chase",@"boxes"] containsObject:action]) {
+        if (driving) return;
         [_cat setVisible:YES];
         [self stopFocus:NO];
         if (_pass && [action isEqual:@"boxes"]) { _pass = NO; [_cat setPassThrough:NO]; }
         [_cat act:action]; [self record:action];
         [self play:[@[@"pet",@"feed"] containsObject:action] ? @"purr" : @"trill"];
     } else if ([action isEqual:@"sleep-toggle"]) {
+        if (driving) return;
         [_cat setVisible:YES]; [self stopFocus:NO]; [_cat act:_cat.sleeping ? @"wake" : @"sleep"];
     } else if ([action isEqual:@"focus"]) {
         if (_deadline) { [self stopFocus:NO]; return; }

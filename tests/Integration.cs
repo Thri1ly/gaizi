@@ -21,7 +21,7 @@ using PxPoint = System.Drawing.Point;
 internal static class Integration
 {
     const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-    static readonly string[] Poses = { "sit", "pet", "sleep", "eat", "groom", "carry", "pounce", "walk1", "walk2" };
+    static readonly string[] Poses = { "sit", "pet", "sleep", "eat", "groom", "carry", "pounce", "walk1", "walk2", "drive" };
     static object Host, State, Journal;
     static Window Cat;
     static Forms.NotifyIcon Tray;
@@ -58,12 +58,17 @@ internal static class Integration
                 IntPtr handle = CreateDesktop(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x1ff, IntPtr.Zero);
                 if (handle == IntPtr.Zero) throw new Win32Exception();
                 try {
-                    foreach (string stage in new[] { "exercise", "restart" }) RunChild(desktop, stage, args[0], args[1]);
+                    foreach (string stage in new[] { "driving", "driving-restart", "exercise", "restart" })
+                        RunChild(desktop, stage, args[0], args[1]);
                 } finally { CloseDesktop(handle); }
             } else if (args.Length == 4) {
                 using (var log = new StreamWriter(args[3], false, new UTF8Encoding(false)) { AutoFlush = true }) {
                     Console.SetOut(log);
-                    try { Exercise(Assembly.Load(File.ReadAllBytes(args[1])), args[2], args[0] == "restart"); }
+                    try {
+                        Assembly product = Assembly.Load(File.ReadAllBytes(args[1]));
+                        if (args[0].StartsWith("driving", StringComparison.Ordinal)) Driving(product, args[2], args[0] == "driving-restart");
+                        else Exercise(product, args[2], args[0] == "restart");
+                    }
                     catch (Exception ex) { Console.WriteLine(ex); return 1; }
                 }
             } else { throw new ArgumentException("Expected executable path and an empty temporary directory."); }
@@ -151,7 +156,7 @@ internal static class Integration
         }
         using (var stream = product.GetManifestResourceStream("Mistpaw.cat.ico"))
         using (var icon = new System.Drawing.Icon(stream)) {
-            Check(icon.Width >= 16, "all nine PNG poses and the tray icon decode from the shipped exe");
+            Check(icon.Width >= 16, "all ten PNG poses including the vehicle and the tray icon decode from the shipped exe");
         }
         foreach (string name in new[] { "purr", "trill", "chime" }) {
             using (var stream = product.GetManifestResourceStream("Mistpaw." + name + ".wav"))
@@ -258,8 +263,8 @@ internal static class Integration
                 Check(startupSave.Contains("<Version>2</Version>") && startupSave.Contains("<Name>盖</Name>") &&
                     Cat.Title == "盖 · 桌宠" && Tray.Text == "盖 · 桌面猫",
                     "startup persists the old default-name migration before any user action and shows the new brand");
-                Check(product.GetName().Name == "盖" && product.GetName().Version == new Version(1, 0, 1, 0),
-                    "release assembly has the renamed product and version 1.0.1");
+                Check(product.GetName().Name == "盖" && product.GetName().Version == new Version(1, 1, 0, 0),
+                    "release assembly has the renamed product and version 1.1.0");
                 Assets(product);
                 HitTest(behind);
                 Controls();
@@ -343,5 +348,126 @@ internal static class Integration
             if (b != null) return b;
         }
         return null;
+    }
+
+    static void SetDriving(bool value)
+    {
+        Select("猫咪小屋");
+        var settings = Field<Window>(Host, "settings");
+        Field<CheckBox>(settings, "drivingEditor").IsChecked = value;
+        var preview = Field<Image>(settings, "portrait");
+        string pose = value ? "drive" : "sit";
+        var art = Cat.GetType().Assembly.GetType("Mistpaw.Art").GetMethod("Pose", BindingFlags.Static | BindingFlags.NonPublic);
+        Check(Object.ReferenceEquals(preview.Source, art.Invoke(null, new object[] { pose })), "settings previews the actual " + pose + " bitmap");
+        DescendantButton(settings, "保存设置").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(Property<bool>(Property<object>(State, "Options"), "Driving") == value, "settings applies driving flag " + value);
+    }
+
+    static Point Feet() { return new Point(Field<double>(Cat, "x"), Field<double>(Cat, "y")); }
+    static void Step(double dt) { Cat.GetType().GetMethod("DriveStep", Members).Invoke(Cat, new object[] { dt }); }
+    static void DriveLap()
+    {
+        double left = Property<double>(Cat, "LowX"), top = Property<double>(Cat, "LowY");
+        double right = Property<double>(Cat, "HighX"), bottom = Property<double>(Cat, "HighY");
+        var bounds = new Rect(new Point(left, top), new Point(right, bottom));
+        var start = new Point(left + bounds.Width * .44, top + bounds.Height * .16);
+        Cat.GetType().GetField("x", Members).SetValue(Cat, start.X);
+        Cat.GetType().GetField("y", Members).SetValue(Cat, start.Y);
+        Cat.GetType().GetMethod("ClampPosition", Members).Invoke(Cat, null);
+        int games = Count("Games");
+        LeftClick(); LeftClick();
+        Check(Motion() == "Cruise" && Count("Games") == games + 1 && Count("Pets") == 0,
+            "double-click starts a lap exactly once without a pet or a yarn toy");
+        Pump(230);
+        Check((Feet() - start).Length > 1 && Field<double>(Cat, "wheelAngle") != 0, "real animation timer moves the chassis and turns its hubs");
+        var corners = new[] { bounds.TopLeft, bounds.TopRight, bounds.BottomRight, bounds.BottomLeft };
+        var seen = new bool[4];
+        bool inBounds = true;
+        double tolerance = Math.Max(3, (bounds.Width + bounds.Height) / 400.0);
+        for (int i = 0; i < 6000 && Motion() == "Cruise"; i++) {
+            Step(.005);
+            var p = Feet();
+            inBounds &= bounds.Contains(p);
+            for (int j = 0; j < corners.Length; j++) if ((p - corners[j]).Length < tolerance) seen[j] = true;
+        }
+        var entries = new[] { new Point(start.X, top), new Point(right, start.Y), new Point(start.X, bottom), new Point(left, start.Y) };
+        Point nearest = entries.OrderBy(p => (p - start).LengthSquared).First();
+        Check(inBounds && seen.All(visited => visited) && Motion() == "DriveIdle" && (Feet() - nearest).Length < .01,
+            "production movement traverses all four corners inside this work area then stops precisely at its closest-edge entrance");
+    }
+
+    static void DriveControls()
+    {
+        Check(!Property<bool>(Property<object>(State, "Options"), "Driving") && Motion() == "Sit",
+            "a version-2 save written before driving existed opens in ordinary cat mode");
+        SetDriving(true);
+        Menu.Show(new PxPoint(20, 20));
+        Check(!Menu.Items.Cast<Forms.ToolStripItem>().First(i => i.Text == "喂小鱼").Available &&
+            Menu.Items.Cast<Forms.ToolStripItem>().First(i => i.Text == "倒车入位").Available,
+            "driving context menu replaces ordinary cat commands");
+        Menu.Close();
+        var parked = Feet();
+        Pump(350);
+        Check(Motion() == "DriveIdle" && Feet() == parked, "saved driving mode idles in place");
+        LeftClick();
+        Check(Until(delegate { return !Double.IsNegativeInfinity(Field<double>(Cat, "flashAt")); },
+            Forms.SystemInformation.DoubleClickTime + 950) && Count("Pets") == 0 && Count("Games") == 0, "single-click greets with lights without changing counters");
+        var flash = Cat.GetType().Assembly.GetType("Mistpaw.DriveDrawing").GetMethod("FlashIntensity", BindingFlags.Public | BindingFlags.Static);
+        Func<double,double> light = t => (double)flash.Invoke(null, new object[] {t});
+        Check(light(.15) > .99 && light(.34) == 0 && light(.60) > .99 && light(.82) == 0 && light(2) == 0, "two distinct headlight pulses then darkness");
+        DriveLap();
+        Select("猫咪小屋"); var settings = Field<Window>(Host, "settings");
+        Field<TabControl>(settings, "pages").SelectedIndex = 1; settings.UpdateLayout();
+        Check(DescendantButton(settings, "倒车入位") != null && DescendantButton(settings, "丢毛线球") == null, "journal presents driving shortcuts");
+        DescendantButton(settings, "倒车入位").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        settings.Close();
+        Window bay = Field<Window>(Cat, "bay");
+        Check(Motion() == "Reverse" && Count("Games") == 2 && bay.IsVisible && (GetWindowLong(new WindowInteropHelper(bay).Handle, -20) & 0x20) != 0,
+            "parking from the journal opens a click-through parking space");
+        Point origin = Feet(), goal = Property<Point>(Field<object>(Cat, "road"), "Destination");
+        bool right = Field<bool>(Cat, "facesRight"), forward = false, backward = false;
+        Point previous = origin;
+        for (int i = 0; i < 400 && Motion() == "Reverse"; i++) {
+            Step(.012);
+            Point p = Feet();
+            double delta = (p.X - previous.X) * (right ? 1 : -1);
+            if (delta > .01) forward = true;
+            if (forward && delta < -.01 && Field<bool>(Cat, "reversing")) backward = true;
+            previous = p;
+        }
+        Check(forward && backward && Motion() == "DriveIdle" && (Feet() - goal).Length < .01 && !bay.IsVisible,
+            "vehicle advances, reverses into its marked destination, stops and removes the space");
+        Select("环屏兜风"); Select("停车休息");
+        Check(Motion() == "DriveIdle" && Count("Games") == 3, "parking interrupts a lap without adding another game");
+        Select("倒车入位"); Select("鼠标穿透");
+        Check(Motion() == "DriveIdle" && !bay.IsVisible, "click-through cancels a manoeuvre and removes the marker");
+        Select("鼠标穿透"); Select("环屏兜风"); Select("隐藏"); Select("召回到主屏");
+        Check(Cat.IsVisible && Motion() == "DriveIdle", "hiding and tray recall leave a stationary car");
+        Select("专注陪伴");
+        Check(Motion() == "Focus" && Field<bool>(Field<object>(Cat, "portrait"), "driving"), "focus parks the real car artwork");
+        Select("结束专注"); Select("倒车入位");
+        SetDriving(false);
+        Check(Motion() == "Sit" && !bay.IsVisible, "switching modes during a reverse manoeuvre clears the parking space");
+        LeftClick(); Check(Until(delegate { return Count("Pets") == 1; }, Forms.SystemInformation.DoubleClickTime + 950), "ordinary petting is restored after leaving the car");
+        SetDriving(true);
+    }
+
+    static void Driving(Assembly product, string root, bool restart)
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        string data = Path.Combine(root, "driving-profile");
+        if (!restart) {
+            Directory.CreateDirectory(data);
+            File.WriteAllText(Path.Combine(data, "state.xml"), "<CatState><Version>2</Version><Options><Name>盖</Name></Options></CatState>");
+        }
+        Host = Activator.CreateInstance(product.GetType("Mistpaw.DesktopApp", true), Members, null, new object[] { app, data }, null);
+        try {
+            Cat = Field<Window>(Host, "cat"); Menu = Field<Forms.ContextMenuStrip>(Host, "menu"); Tray = Field<Forms.NotifyIcon>(Host, "tray");
+            State = Field<object>(Host, "state"); Journal = Property<object>(State, "Journal"); Pump(150);
+            if (restart) Check(Motion() == "DriveIdle" && Property<bool>(Property<object>(State, "Options"), "Driving") &&
+                Count("Games") == 6 && Count("Pets") == 1, "new process restores driving mode, its games and the ordinary petting count");
+            else DriveControls();
+            app.Dispatcher.BeginInvoke(new Action(delegate { Select("退出"); })); app.Run();
+        } finally { ((IDisposable)Host).Dispose(); }
     }
 }

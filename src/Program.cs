@@ -9,9 +9,9 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyTitle("盖 · 桌面猫")]
 [assembly: AssemblyDescription("银虎斑猫的 Windows 桌面小屋")]
 [assembly: AssemblyProduct("盖")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
-[assembly: AssemblyInformationalVersion("1.0.1")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyInformationalVersion("1.1.0")]
 
 namespace Mistpaw
 {

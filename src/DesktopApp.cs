@@ -31,6 +31,7 @@ namespace Mistpaw
         private bool dirty;
         private bool exiting;
         private Forms.ToolStripMenuItem title, sleep, focusItem, pass, visibility;
+        private readonly Forms.ToolStripItem[] catActions, drivingActions;
 
         public DesktopApp(Application application, string dataDirectory)
         {
@@ -52,9 +53,13 @@ namespace Mistpaw
             menu.ForeColor = Color.FromArgb(29, 58, 49);
             title = Item(PetOptions.DefaultName, null);
             menu.Items.Add(new Forms.ToolStripSeparator());
-            Item("摸摸头", "pet"); Item("喂小鱼", "feed"); Item("丢毛线球", "yarn"); Item("追逐光标", "chase");
-            Item("纸箱捉迷藏", "boxes");
-            sleep = Item("睡一会儿", "sleep-toggle");
+            catActions = new Forms.ToolStripItem[] {
+                Item("摸摸头", "pet"), Item("喂小鱼", "feed"), Item("丢毛线球", "yarn"), Item("追逐光标", "chase"),
+                Item("纸箱捉迷藏", "boxes"), sleep = Item("睡一会儿", "sleep-toggle")
+            };
+            drivingActions = new Forms.ToolStripItem[] {
+                Item("闪灯招呼", "flash"), Item("环屏兜风", "cruise"), Item("倒车入位", "reverse"), Item("停车休息", "park")
+            };
             menu.Items.Add(new Forms.ToolStripSeparator());
             focusItem = Item("专注陪伴", "focus");
             Item("猫咪小屋 · 设置", "settings"); Item("使用手册", "guide");
@@ -75,7 +80,7 @@ namespace Mistpaw
             clock.Tick += delegate { Tick(); };
             cat.Show();
             cat.Rehome();
-            cat.Tell("单击摸摸头，右键找玩具");
+            cat.Tell(state.Options.Driving ? "单击闪灯，双击兜风" : "单击摸摸头，右键找玩具");
             if (recovered) Notify("已恢复猫咪小屋", "存档读取异常，已使用可用的备份或默认设置。");
             if (migrated) Save();
         }
@@ -102,6 +107,8 @@ namespace Mistpaw
         private void UpdateMenu()
         {
             title.Text = state.Options.Name.Replace("&", "&&") + "   ·   桌面猫";
+            foreach (var item in catActions) item.Available = !state.Options.Driving;
+            foreach (var item in drivingActions) item.Available = state.Options.Driving;
             sleep.Text = cat.IsSleeping ? "叫醒它" : "睡一会儿";
             pass.Checked = clickThrough;
             visibility.Text = cat.IsVisible ? "隐藏" : "显示";
@@ -129,6 +136,7 @@ namespace Mistpaw
             switch (action)
             {
                 case "pet": case "feed": case "yarn": case "chase": case "boxes":
+                    if (state.Options.Driving) return;
                     ShowCat();
                     StopFocus(false);
                     if (action == "boxes" && clickThrough)
@@ -141,9 +149,20 @@ namespace Mistpaw
                     Play(action);
                     break;
                 case "sleep-toggle":
+                    if (state.Options.Driving) return;
                     ShowCat();
                     StopFocus(false);
                     cat.Act(cat.IsSleeping ? "wake" : "sleep");
+                    break;
+                case "flash": case "cruise": case "reverse": case "park":
+                    if (!state.Options.Driving) return;
+                    ShowCat();
+                    if (action == "cruise" || action == "reverse")
+                    {
+                        StopFocus(false);
+                        Record(action);
+                    }
+                    cat.Act(action);
                     break;
                 case "focus":
                     if (focus.IsRunning) StopFocus(false);
@@ -153,7 +172,7 @@ namespace Mistpaw
                         focusLength = TimeSpan.FromMinutes(state.Options.FocusMinutes);
                         focus.Restart();
                         cat.SetFocus(true);
-                        cat.Tell("陪你坐 " + state.Options.FocusMinutes + " 分钟。");
+                        cat.Tell((state.Options.Driving ? "停在这里陪你 " : "陪你坐 ") + state.Options.FocusMinutes + " 分钟。");
                         clock.Start();
                         Tick();
                     }

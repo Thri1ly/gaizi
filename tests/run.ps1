@@ -20,7 +20,7 @@ $source = Join-Path $PSScriptRoot 'Integration.cs'
 try {
     & $compiler /nologo /codepage:65001 /target:exe "/out:$probe" "/r:$wpf\PresentationCore.dll" "/r:$wpf\PresentationFramework.dll" "/r:$wpf\WindowsBase.dll" "/r:$framework\System.Xaml.dll" /r:System.Drawing.dll /r:System.Windows.Forms.dll $source
     if ($LASTEXITCODE) { throw 'Test probe compilation failed.' }
-    # Both workers must verify the same executable, even while a developer rebuilds the release.
+    # All workers must verify the same executable, even while a developer rebuilds the release.
     $snapshot = Join-Path $work 'Product.exe'
     Copy-Item -LiteralPath $product -Destination $snapshot
     Write-Output ('Testing SHA256 ' + (Get-FileHash -LiteralPath $snapshot -Algorithm SHA256).Hash)

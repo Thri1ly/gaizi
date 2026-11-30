@@ -13,6 +13,7 @@ namespace Mistpaw
         public string Name { get; set; }
         public int Size { get; set; }
         public bool Roam { get; set; }
+        public bool Driving { get; set; }
         public int Activity { get; set; }
         public bool Bubbles { get; set; }
         public bool Sound { get; set; }
@@ -74,7 +75,9 @@ namespace Mistpaw
                     if (Feeds < Int32.MaxValue) Feeds++;
                     LastFeedUtc = utc;
                     break;
-                case "yarn": case "chase": case "boxes": if (Games < Int32.MaxValue) Games++; break;
+                case "yarn": case "chase": case "boxes": case "cruise": case "reverse":
+                    if (Games < Int32.MaxValue) Games++;
+                    break;
                 case "focus-complete": if (FocusSessions < Int32.MaxValue) FocusSessions++; break;
             }
         }
