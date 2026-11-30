@@ -53,12 +53,14 @@ internal static class Integration
     static int Main(string[] args)
     {
         try {
-            if (args.Length == 2) {
+            if (args.Length == 2 || (args.Length == 3 && args[2] == "--driving")) {
                 string desktop = "MistpawTest-" + Guid.NewGuid().ToString("N");
                 IntPtr handle = CreateDesktop(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x1ff, IntPtr.Zero);
                 if (handle == IntPtr.Zero) throw new Win32Exception();
                 try {
-                    foreach (string stage in new[] { "driving", "driving-restart", "exercise", "restart" })
+                    var stages = args.Length == 3 ? new[] { "driving", "driving-restart" } :
+                        new[] { "driving", "driving-restart", "exercise", "restart" };
+                    foreach (string stage in stages)
                         RunChild(desktop, stage, args[0], args[1]);
                 } finally { CloseDesktop(handle); }
             } else if (args.Length == 4) {
@@ -365,6 +367,46 @@ internal static class Integration
 
     static Point Feet() { return new Point(Field<double>(Cat, "x"), Field<double>(Cat, "y")); }
     static void Step(double dt) { Cat.GetType().GetMethod("DriveStep", Members).Invoke(Cat, new object[] { dt }); }
+
+    static byte[] CarFrame(BitmapSource car, bool right, double flash, double angle)
+    {
+        var draw = Cat.GetType().Assembly.GetType("Mistpaw.DriveDrawing").GetMethod("Draw", BindingFlags.Static | BindingFlags.Public);
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen())
+            draw.Invoke(null, new object[] { context, car, 180.0, 180.0, 160, right, true, false, 0.0, flash, angle });
+        var bitmap = new RenderTargetBitmap(360, 200, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var pixels = new byte[360 * 200 * 4]; bitmap.CopyPixels(pixels, 360 * 4, 0);
+        return pixels;
+    }
+    static int PixelChanges(byte[] a, byte[] b, int x, int y, int radius)
+    {
+        int changed = 0;
+        for (int row = y - radius; row < y + radius; row++)
+            for (int col = x - radius; col < x + radius; col++) {
+                int i = (row * 360 + col) * 4;
+                if (Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]) > 30) changed++;
+            }
+        return changed;
+    }
+    static void CarFrames()
+    {
+        var art = Cat.GetType().Assembly.GetType("Mistpaw.Art").GetMethod("Pose", BindingFlags.Static | BindingFlags.NonPublic);
+        var car = (BitmapSource)art.Invoke(null, new object[] {"drive"});
+        double w = 160 * 1.62, h = w * car.PixelHeight / car.PixelWidth;
+        int lampY = (int)(180 - h * .39), hubY = (int)(180 - h * .185);
+        foreach (bool right in new[] { false, true }) {
+            var still = CarFrame(car, right, 0, 0);
+            var lit = CarFrame(car, right, 1, 0);
+            int x = (int)(180 + (right ? 1 : -1) * w * .43);
+            Check(PixelChanges(still, lit, x, lampY, 9) > 18 && PixelChanges(still, lit, 360 - x, lampY, 9) == 0,
+                "real rendered headlights illuminate only the front lamp when facing " + (right ? "right" : "left"));
+        }
+        var a = CarFrame(car, false, 0, 0); var b = CarFrame(car, false, 0, 34);
+        Check(PixelChanges(a, b, (int)(180 - w * .318), hubY, 14) > 80 &&
+            PixelChanges(a, b, (int)(180 + w * .293), hubY, 14) > 80 && PixelChanges(a, b, 183, 118, 20) == 0,
+            "rotating both original wheel hubs changes their pixels and preserves the body paint");
+    }
     static void DriveLap()
     {
         double left = Property<double>(Cat, "LowX"), top = Property<double>(Cat, "LowY");
@@ -401,6 +443,7 @@ internal static class Integration
         Check(!Property<bool>(Property<object>(State, "Options"), "Driving") && Motion() == "Sit",
             "a version-2 save written before driving existed opens in ordinary cat mode");
         SetDriving(true);
+        CarFrames();
         Menu.Show(new PxPoint(20, 20));
         Check(!Menu.Items.Cast<Forms.ToolStripItem>().First(i => i.Text == "喂小鱼").Available &&
             Menu.Items.Cast<Forms.ToolStripItem>().First(i => i.Text == "倒车入位").Available,
@@ -439,6 +482,14 @@ internal static class Integration
             "vehicle advances, reverses into its marked destination, stops and removes the space");
         Select("环屏兜风"); Select("停车休息");
         Check(Motion() == "DriveIdle" && Count("Games") == 3, "parking interrupts a lap without adding another game");
+        Select("倒车入位");
+        MouseEvent(MouseButton.Left, UIElement.MouseLeftButtonDownEvent);
+        var cursor = Forms.Cursor.Position;
+        Cat.GetType().GetField("downSpot", Members).SetValue(Cat, new PxPoint(cursor.X + 29, cursor.Y + 26));
+        Cat.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseMoveEvent });
+        MouseEvent(MouseButton.Left, UIElement.MouseLeftButtonUpEvent);
+        Check(Motion() == "DriveIdle" && !bay.IsVisible && Field<object>(Cat, "road") == null && Count("Pets") == 0,
+            "dragging a driving car cancels its route and marker without triggering contact gestures");
         Select("倒车入位"); Select("鼠标穿透");
         Check(Motion() == "DriveIdle" && !bay.IsVisible, "click-through cancels a manoeuvre and removes the marker");
         Select("鼠标穿透"); Select("环屏兜风"); Select("隐藏"); Select("召回到主屏");
@@ -465,7 +516,7 @@ internal static class Integration
             Cat = Field<Window>(Host, "cat"); Menu = Field<Forms.ContextMenuStrip>(Host, "menu"); Tray = Field<Forms.NotifyIcon>(Host, "tray");
             State = Field<object>(Host, "state"); Journal = Property<object>(State, "Journal"); Pump(150);
             if (restart) Check(Motion() == "DriveIdle" && Property<bool>(Property<object>(State, "Options"), "Driving") &&
-                Count("Games") == 6 && Count("Pets") == 1, "new process restores driving mode, its games and the ordinary petting count");
+                Count("Games") == 7 && Count("Pets") == 1, "new process restores driving mode, its games and the ordinary petting count");
             else DriveControls();
             app.Dispatcher.BeginInvoke(new Action(delegate { Select("退出"); })); app.Run();
         } finally { ((IDisposable)Host).Dispose(); }

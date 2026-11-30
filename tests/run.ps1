@@ -1,4 +1,4 @@
-param([string]$Executable)
+param([string]$Executable, [switch]$DrivingOnly)
 $ErrorActionPreference = 'Stop'
 if (!$Executable) {
     $release = Join-Path (Split-Path $PSScriptRoot -Parent) 'release'
@@ -24,8 +24,10 @@ try {
     $snapshot = Join-Path $work 'Product.exe'
     Copy-Item -LiteralPath $product -Destination $snapshot
     Write-Output ('Testing SHA256 ' + (Get-FileHash -LiteralPath $snapshot -Algorithm SHA256).Hash)
-    Write-Output 'Running on an isolated Windows desktop. Includes a real one-minute focus timer.'
-    & $probe $snapshot $work
+    $checks = @($snapshot, $work)
+    if ($DrivingOnly) { $checks += '--driving' }
+    Write-Output 'Running on an isolated Windows desktop.'
+    & $probe @checks
     if ($LASTEXITCODE) { throw 'Integration checks failed.' }
 }
 catch {
